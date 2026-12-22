@@ -1,6 +1,8 @@
 import { CxReportsClient } from "./CxReportsClient.js";
-import { MissingWorkspaceIdError } from "./CxReportsError.js";
+import { CxReportsError, MissingWorkspaceIdError } from "./CxReportsError.js";
 import { DocumentFileFormat } from "./models/DocumentFileFormat.js";
+import { JobRunEntryFailure } from "./models/JobRunEntryFailure.js";
+import { JobRunEntryStatus } from "./models/JobRunEntryStatus.js";
 
 describe("CxReportsClient", () => {
   let fetchMock: any = undefined;
@@ -52,9 +54,9 @@ describe("CxReportsClient", () => {
       authToken: "token",
       defaultWorkspaceId: "test",
     });
-    let _ = await client.getReports({ query: { limit: 10 } });
+    let _ = await client.getReports({ query: { type: "invoice" } });
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.com/api/v1/ws/test/reports?limit=10",
+      "http://example.com/api/v1/ws/test/reports?type=invoice",
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -64,7 +66,7 @@ describe("CxReportsClient", () => {
       baseUrl: "http://example.com",
       authToken: "token",
     });
-    let invoke = () => client.getReports({ query: { limit: 10 } });
+    let invoke = () => client.getReports({ query: { type: "invoice" } });
     expect(invoke).toThrow(MissingWorkspaceIdError);
   });
 
@@ -407,33 +409,92 @@ describe("CxReportsClient", () => {
     );
   });
 
-  test("deliverAllEntriesForJobRun resolves the correct endpoint url", async () => {
+  describe("responses", () => {
     let client = new CxReportsClient({
       baseUrl: "http://example.com",
       authToken: "token",
       defaultWorkspaceId: "test",
     });
-    let _ = await client.deliverAllEntriesForJobRun({ jobId: 5, jobRunId: 10 });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.com/api/v1/ws/test/jobs/5/runs/10/deliver",
-      expect.objectContaining({ method: "POST" }),
-    );
+
+    function respondWith(body: string, status = 200, statusText = "") {
+      fetchMock.mockResolvedValue(new Response(body, { status, statusText }));
+    }
+
+    test.each([
+      ["middleware error", '{"error":"No access.","errorCode":"x"}', "No access."],
+      ["plain text", "Job run not found.", "Job run not found."],
+      ["JSON string", '"limit is wrong"', "limit is wrong"],
+      [
+        "validation problem details",
+        '{"title":"One or more validation errors occurred.","errors":{"limit":["The value \'x\' is not valid."]}}',
+        "The value 'x' is not valid.",
+      ],
+      ["problem details", '{"title":"Not Found","status":404}', "Not Found"],
+      ["empty body", "", "Status text"],
+      ["HTML page", "<html></html>", "Status text"],
+    ])("error message is read from %s", async (_, body, message) => {
+      respondWith(body, 400, "Status text");
+      let error = await client.getJobs().catch((e) => e);
+      expect(error).toBeInstanceOf(CxReportsError);
+      expect(error.message).toBe(message);
+      expect(error.status).toBe(400);
+    });
+
+    test("getJobRunEntries repeats the filters", async () => {
+      let page = { total: 0, entries: [] };
+      respondWith(JSON.stringify(page));
+      let result = await client.getJobRunEntries({
+        jobId: 5,
+        jobRunId: 10,
+        query: {
+          status: [JobRunEntryStatus.Failed, JobRunEntryStatus.Expired],
+          failure: [JobRunEntryFailure.PartialDelivery],
+          offset: 0,
+          limit: 50,
+        },
+      });
+      expect(result).toEqual(page);
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://example.com/api/v1/ws/test/jobs/5/runs/10/entries?status=failed&status=expired&failure=partial-delivery&offset=0&limit=50",
+        expect.objectContaining({ method: "GET" }),
+      );
+    });
+
+    test("cancelJobRun accepts an empty response", async () => {
+      respondWith("");
+      await expect(
+        client.cancelJobRun({ jobId: 5, jobRunId: 10 }),
+      ).resolves.toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://example.com/api/v1/ws/test/jobs/5/runs/10/cancel",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+
+    test("deliverJobRunEntries sends the entry ids and returns the result", async () => {
+      respondWith('{"entries":2,"queued":2}');
+      let result = await client.deliverJobRunEntries({
+        jobId: 5,
+        jobRunId: 10,
+        entryIds: [1, 2],
+      });
+      expect(result.queued).toBe(2);
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://example.com/api/v1/ws/test/jobs/5/runs/10/deliver",
+        expect.objectContaining({ method: "POST", body: '{"entryIds":[1,2]}' }),
+      );
+    });
   });
 
-  test("deliverAllEntriesForJobRun uses jobCode if jobId is not provided", async () => {
+  test("getReportPdfDownloadURL includes accessible in query when provided", () => {
     let client = new CxReportsClient({
       baseUrl: "http://example.com",
       authToken: "token",
       defaultWorkspaceId: "test",
     });
-    let _ = await client.deliverAllEntriesForJobRun({
-      jobCode: "JOB_CODE",
-      jobRunId: 10,
-    });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.com/api/v1/ws/test/jobs/JOB_CODE/runs/10/deliver",
-      expect.objectContaining({ method: "POST" }),
-    );
+    expect(
+      client.getReportPdfDownloadURL({ reportId: 1, accessible: true }),
+    ).toContain("accessible=true");
   });
 
   test("downloadPDF resolves the correct endpoint url and uses GET method", async () => {

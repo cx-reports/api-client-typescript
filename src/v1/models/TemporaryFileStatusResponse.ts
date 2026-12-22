@@ -1,4 +1,4 @@
-import { TemporaryFileStatus } from "./TemporaryFileStatus";
+import { TemporaryFileStatus } from "./TemporaryFileStatus.js";
 
 export interface TemporaryFileStatusResponse {
   id: number;

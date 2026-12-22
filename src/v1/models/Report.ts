@@ -4,7 +4,6 @@ export interface Report {
   reportTypeId: number;
   reportTypeName?: string;
   reportTemplateName?: string;
-  previewImage?: string;
   themeName?: string;
   isDefault: boolean;
 }

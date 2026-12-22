@@ -1,6 +1,10 @@
 export function buildQueryString(params: Record<string, any>): string {
   return Object.keys(params)
     .filter((k) => params[k] != null)
-    .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(params[k]))
+    .flatMap((k) =>
+      [params[k]]
+        .flat()
+        .map((v) => encodeURIComponent(k) + "=" + encodeURIComponent(v)),
+    )
     .join("&");
 }

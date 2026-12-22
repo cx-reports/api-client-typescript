@@ -1,5 +1,5 @@
 import { config } from "dotenv";
-import { CxReportsClient } from "../src/v1/CxReportsClient.js";
+import { CxReportsClient, JobRunEntryStatus } from "../src/v1/index.js";
 
 config();
 
@@ -28,6 +28,14 @@ try {
   });
 
   console.log("Job run status:", status);
+
+  let failed = await client.getJobRunEntries({
+    jobId,
+    jobRunId,
+    query: { status: [JobRunEntryStatus.Failed] },
+  });
+
+  console.log("Failed entries:", failed.total, failed.entries);
 } catch (error) {
   console.error(error);
 }

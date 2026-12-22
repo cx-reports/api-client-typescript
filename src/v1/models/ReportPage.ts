@@ -1,4 +1,4 @@
-import { ReportPageTypeEnum } from "./ReportPageTypeEnum";
+import { ReportPageTypeEnum } from "./ReportPageTypeEnum.js";
 
 export interface ReportPage {
   id: number;

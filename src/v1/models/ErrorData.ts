@@ -1,3 +1,6 @@
 export interface ErrorData {
-  error: string;
+  error?: string;
+  title?: string;
+  detail?: string;
+  errors?: Record<string, string[]>;
 }
