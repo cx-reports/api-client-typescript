@@ -9,4 +9,8 @@ describe("buildQueryString", () => {
     let query = buildQueryString({ a: " ", b: "&" });
     expect(query).toBe("a=%20&b=%26");
   });
+  test("array values repeat the parameter", () => {
+    let query = buildQueryString({ a: ["x", "y"], b: [], c: 1 });
+    expect(query).toBe("a=x&a=y&c=1");
+  });
 });

@@ -1,7 +1,7 @@
 import { ApiClientBase } from "../util/ApiClientBase.js";
 import { buildUrl } from "../util/buildUrl.js";
 import { CxReportsError, MissingWorkspaceIdError } from "./CxReportsError.js";
-import { ErrorData } from "./models/ErrorData.js";
+import { parseErrorMessage } from "./parseErrorMessage.js";
 import { Workspace } from "./models/Workspace.js";
 import { NonceToken } from "./models/NonceToken.js";
 import { TemporaryData } from "./models/TemporaryData.js";
@@ -16,6 +16,10 @@ import { Job } from "./models/Job.js";
 import { JobRunRequest } from "./models/JobRunRequest.js";
 import { JobRun } from "./models/JobRun.js";
 import { JobRunStatus } from "./models/JobRunStatus.js";
+import { JobRunEntries } from "./models/JobRunEntries.js";
+import { JobRunEntryStatus } from "./models/JobRunEntryStatus.js";
+import { JobRunEntryFailure } from "./models/JobRunEntryFailure.js";
+import { JobRunDeliverResult } from "./models/JobRunDeliverResult.js";
 import { Report } from "./models/Report.js";
 import { Theme } from "./models/Theme.js";
 import { ReportTemplate } from "./models/ReportTemplate.js";
@@ -55,6 +59,8 @@ interface ReportExportParams extends ReportPreviewParams {
   lang?: string;
   format?: DocumentFileFormat;
   includeAttachments?: boolean;
+  /** Produces an accessible PDF (PDF/UA-1). */
+  accessible?: boolean;
 }
 
 export class CxReportsClient extends ApiClientBase {
@@ -80,12 +86,12 @@ export class CxReportsClient extends ApiClientBase {
   }
 
   protected async processError(response: Response): Promise<never> {
-    try {
-      let data: ErrorData = await response.json();
-      throw new CxReportsError(data.error);
-    } catch (err) {
-      throw new CxReportsError(response.statusText);
-    }
+    let body = await response.text().catch(() => "");
+    let message = parseErrorMessage(body);
+    throw new CxReportsError(
+      message || response.statusText || `HTTP ${response.status}`,
+      response.status,
+    );
   }
 
   protected resolveFetchOptions(options: Partial<RequestInit>): RequestInit {
@@ -125,8 +131,6 @@ export class CxReportsClient extends ApiClientBase {
     params?: WorkspaceIdParams & {
       query?: {
         type?: string;
-        offset?: number;
-        limit?: number;
       };
     },
   ): Promise<Report[]> {
@@ -169,6 +173,7 @@ export class CxReportsClient extends ApiClientBase {
       format: "format" in params ? params.format : null,
       includeAttachments:
         "includeAttachments" in params ? params.includeAttachments : undefined,
+      accessible: "accessible" in params ? params.accessible : undefined,
       theme: params.theme,
       template: params.template,
     };
@@ -190,7 +195,7 @@ export class CxReportsClient extends ApiClientBase {
   }
 
   public getReportPdfDownloadURL(
-    params: WorkspaceIdParams & ReportIdParams & ReportPreviewParams,
+    params: WorkspaceIdParams & ReportIdParams & ReportExportParams,
   ): string {
     let workspaceId = this.getWorkspaceId(params);
     let reportId = this.getReportId(params);
@@ -327,12 +332,12 @@ export class CxReportsClient extends ApiClientBase {
     );
   }
 
-  public getReportTypes(params: WorkspaceIdParams): Promise<ReportType[]> {
+  public getReportTypes(params?: WorkspaceIdParams): Promise<ReportType[]> {
     let workspaceId = this.getWorkspaceId(params);
     return this.get(`ws/${encodeURIComponent(workspaceId)}/report-types`);
   }
 
-  public getJobs(params: WorkspaceIdParams): Promise<Job[]> {
+  public getJobs(params?: WorkspaceIdParams): Promise<Job[]> {
     let workspaceId = this.getWorkspaceId(params);
     return this.get(`ws/${encodeURIComponent(workspaceId)}/jobs`);
   }
@@ -361,6 +366,39 @@ export class CxReportsClient extends ApiClientBase {
     );
   }
 
+  /** Lists the entries of a job run, ordered by id. Returns 100 entries unless `limit` (1-1000) is set. */
+  public getJobRunEntries(
+    params: WorkspaceIdParams &
+      JobIdParams & {
+        jobRunId: number;
+        query?: {
+          status?: JobRunEntryStatus[];
+          failure?: JobRunEntryFailure[];
+          offset?: number;
+          limit?: number;
+        };
+      },
+  ): Promise<JobRunEntries> {
+    let workspaceId = this.getWorkspaceId(params);
+    let jobId = this.getJobId(params);
+    return this.get(
+      `ws/${encodeURIComponent(workspaceId)}/jobs/${encodeURIComponent(jobId)}/runs/${params.jobRunId}/entries`,
+      params.query,
+    );
+  }
+
+  /** Cancels a job run. Entries that have not started are skipped; one already being generated finishes. */
+  public async cancelJobRun(
+    params: WorkspaceIdParams & JobIdParams & { jobRunId: number },
+  ): Promise<void> {
+    let workspaceId = this.getWorkspaceId(params);
+    let jobId = this.getJobId(params);
+    await this.doFetch(
+      `ws/${encodeURIComponent(workspaceId)}/jobs/${encodeURIComponent(jobId)}/runs/${params.jobRunId}/cancel`,
+      { method: "POST" },
+    );
+  }
+
   public getReviewDocument(
     params: WorkspaceIdParams & JobIdParams & { jobRunId: number },
   ): Promise<AsyncReportGenerationResponse> {
@@ -371,14 +409,19 @@ export class CxReportsClient extends ApiClientBase {
     );
   }
 
-  public deliverAllEntriesForJobRun(
-    params: WorkspaceIdParams & JobIdParams & { jobRunId: number },
-  ): Promise<Response> {
+  /**
+   * Queues the deliveries that failed or were never sent, for the given entries (at most 10000) or
+   * the whole run when `entryIds` is omitted. Requires CxReports 1.30.0 or later.
+   */
+  public deliverJobRunEntries(
+    params: WorkspaceIdParams &
+      JobIdParams & { jobRunId: number; entryIds?: number[] },
+  ): Promise<JobRunDeliverResult> {
     let workspaceId = this.getWorkspaceId(params);
     let jobId = this.getJobId(params);
-    return this.doFetch(
+    return this.post(
       `ws/${encodeURIComponent(workspaceId)}/jobs/${encodeURIComponent(jobId)}/runs/${params.jobRunId}/deliver`,
-      { method: "POST" },
+      { data: { entryIds: params.entryIds } },
     );
   }
 }

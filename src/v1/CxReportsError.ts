@@ -1,6 +1,10 @@
 export class CxReportsError extends Error {
-  constructor(message: string) {
+  /** HTTP status of the response; undefined when the error did not come from the server. */
+  readonly status?: number;
+
+  constructor(message: string, status?: number) {
     super(message);
+    this.status = status;
   }
 }
 
